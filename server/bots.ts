@@ -1,5 +1,6 @@
 import { Markup, Telegraf } from 'telegraf';
 import {
+  DEFAULT_SETTINGS,
   addBroadcast,
   deactivateGroup,
   getActiveGroups,
@@ -113,7 +114,7 @@ async function isGroupAdmin(
       member.status === 'creator' || member.status === 'administrator';
     adminCheckCache.set(cacheKey, {
       isAdmin,
-      expiresAt: Date.now() + 60_000,
+      expiresAt: Date.now() + 15_000,
     });
     return isAdmin;
   } catch {
@@ -132,6 +133,13 @@ function syncGroupOccasionally(
 
   groupSyncCache.set(chatId, now);
   const title = chat.title || `مجموعة ${chatId}`;
+  upsertGroup({
+    chatId,
+    title,
+    type: chat.type,
+    isActive: true,
+  });
+
   telegram
     .getChatMembersCount(chat.id)
     .then((count) => {
@@ -144,12 +152,7 @@ function syncGroupOccasionally(
       });
     })
     .catch(() => {
-      upsertGroup({
-        chatId,
-        title,
-        type: chat.type,
-        isActive: true,
-      });
+      // Keep basic group record even if member count request fails
     });
 }
 
@@ -170,16 +173,20 @@ function isServiceMessage(msg: Record<string, unknown>): boolean {
     'video_chat_ended',
     'video_chat_participants_invited',
     'video_chat_scheduled',
+    'forum_topic_created',
+    'forum_topic_edited',
+    'forum_topic_closed',
+    'forum_topic_reopened',
   ];
   return serviceKeys.some((key) => key in msg);
 }
 
-function setupBotHandlers(instance: Telegraf): void {
+export function setupBotHandlers(instance: Telegraf): void {
   instance.catch((err) => {
     console.error('[Bot Error]', err);
   });
 
-  // Track group additions/removals
+  // 1. Track group additions/removals for the bot itself
   instance.on('my_chat_member', async (ctx) => {
     const chat = ctx.chat;
     if (chat.type !== 'group' && chat.type !== 'supergroup') return;
@@ -213,7 +220,7 @@ function setupBotHandlers(instance: Telegraf): void {
     }
   });
 
-  // 1. Welcome inside group ONLY on join (auto-delete after 30s)
+  // 2. Welcome inside group ONLY on join (auto-delete after 30s)
   instance.on('new_chat_members', async (ctx) => {
     if (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup') return;
 
@@ -226,7 +233,16 @@ function setupBotHandlers(instance: Telegraf): void {
       title: chatTitle,
     });
 
-    const welcomeTemplate = getSetting('welcome_message');
+    const welcomeTemplate =
+      getSetting('welcome_message').trim() || DEFAULT_SETTINGS.welcome_message;
+    const rawMsg = ctx.message as unknown as {
+      is_topic_message?: boolean;
+      message_thread_id?: number;
+    };
+    const threadExtra =
+      rawMsg.is_topic_message && rawMsg.message_thread_id
+        ? { message_thread_id: rawMsg.message_thread_id }
+        : {};
 
     for (const member of ctx.message.new_chat_members) {
       if (member.is_bot) continue;
@@ -250,8 +266,9 @@ function setupBotHandlers(instance: Telegraf): void {
 
       try {
         const sent = (await safeSendHtml((useHtml) =>
-          ctx.reply(useHtml ? textHtml : textPlain, {
+          ctx.telegram.sendMessage(ctx.chat.id, useHtml ? textHtml : textPlain, {
             parse_mode: useHtml ? 'HTML' : undefined,
+            ...threadExtra,
           }),
         )) as { message_id?: number };
 
@@ -267,9 +284,141 @@ function setupBotHandlers(instance: Telegraf): void {
     }
   });
 
-  // 2. Private chat /start auto-verification
-  instance.start(async (ctx) => {
-    if (ctx.chat?.type !== 'private' || !ctx.from) return;
+  // 3. Group Force-Subscribe Gatekeeper Middleware (runs before all command/message handlers)
+  instance.use(async (ctx, next) => {
+    const incomingMsg =
+      ctx.message ??
+      ('edited_message' in ctx.update ? ctx.update.edited_message : undefined);
+
+    if (!incomingMsg || !ctx.chat) {
+      return next();
+    }
+
+    if (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup') {
+      return next();
+    }
+
+    const rawMsg = incomingMsg as unknown as Record<string, unknown>;
+    const chatId = String(ctx.chat.id);
+    const chatTitle =
+      'title' in ctx.chat && ctx.chat.title ? ctx.chat.title : `مجموعة ${chatId}`;
+
+    syncGroupOccasionally(ctx.telegram, {
+      id: ctx.chat.id,
+      type: ctx.chat.type,
+      title: chatTitle,
+    });
+
+    if (typeof rawMsg.migrate_to_chat_id === 'number') {
+      deactivateGroup(chatId);
+      upsertGroup({
+        chatId: String(rawMsg.migrate_to_chat_id),
+        title: chatTitle,
+        type: 'supergroup',
+        isActive: true,
+      });
+      return next();
+    }
+
+    if (isServiceMessage(rawMsg)) {
+      return next();
+    }
+
+    if (rawMsg.is_automatic_forward === true) {
+      return next();
+    }
+
+    const from = incomingMsg.from;
+    if (!from || from.is_bot) {
+      return next();
+    }
+
+    const userId = String(from.id);
+    const admin = await isGroupAdmin(ctx.telegram, chatId, from.id);
+    if (admin) {
+      return next();
+    }
+
+    if (isSubscriber(userId)) {
+      return next();
+    }
+
+    // Unverified member: record as pending, delete message immediately, warn with deep link
+    upsertPendingMember({
+      userId,
+      firstName: from.first_name || '',
+      lastName: from.last_name || '',
+      username: from.username || '',
+      groupId: chatId,
+      groupTitle: chatTitle,
+    });
+
+    try {
+      await ctx.telegram.deleteMessage(ctx.chat.id, incomingMsg.message_id);
+    } catch (err) {
+      console.error(
+        `[ForceSubscribe] Failed to delete message ${incomingMsg.message_id} in ${chatId}:`,
+        err,
+      );
+    }
+
+    const displayName = formatUserName(from);
+    const forceTemplate =
+      getSetting('force_subscribe_message').trim() ||
+      DEFAULT_SETTINGS.force_subscribe_message;
+    const textHtml = applyTemplate(forceTemplate, userId, displayName, true);
+    const textPlain = applyTemplate(forceTemplate, userId, displayName, false);
+
+    let botUsername = runtimeStatus.username || ctx.botInfo?.username || '';
+    if (!botUsername) {
+      try {
+        const me = await ctx.telegram.getMe();
+        botUsername = me.username || '';
+        runtimeStatus.username = botUsername;
+      } catch {
+        // Ignore
+      }
+    }
+
+    const keyboard = botUsername
+      ? Markup.inlineKeyboard([
+          [
+            Markup.button.url(
+              'تفعيل الحساب عبر خاص البوت',
+              `https://t.me/${botUsername}?start=verify`,
+            ),
+          ],
+        ])
+      : undefined;
+
+    const threadExtra =
+      rawMsg.is_topic_message === true && typeof rawMsg.message_thread_id === 'number'
+        ? { message_thread_id: rawMsg.message_thread_id }
+        : {};
+
+    try {
+      const warningMsg = (await safeSendHtml((useHtml) =>
+        ctx.telegram.sendMessage(ctx.chat!.id, useHtml ? textHtml : textPlain, {
+          parse_mode: useHtml ? 'HTML' : undefined,
+          ...threadExtra,
+          ...(keyboard ? keyboard : {}),
+        }),
+      )) as { message_id?: number };
+
+      if (warningMsg?.message_id) {
+        const msgId = warningMsg.message_id;
+        setTimeout(() => {
+          ctx.telegram.deleteMessage(ctx.chat!.id, msgId).catch(() => {});
+        }, 15_000);
+      }
+    } catch (err) {
+      console.error('[Bot Warning Error]', err);
+    }
+  });
+
+  // 4. Private chat /start auto-verification
+  instance.start(async (ctx, next) => {
+    if (ctx.chat?.type !== 'private' || !ctx.from) return next();
 
     const userId = String(ctx.from.id);
     const displayName = formatUserName(ctx.from);
@@ -281,7 +430,9 @@ function setupBotHandlers(instance: Telegraf): void {
       username: ctx.from.username || '',
     });
 
-    const template = getSetting('private_welcome_message');
+    const template =
+      getSetting('private_welcome_message').trim() ||
+      DEFAULT_SETTINGS.private_welcome_message;
     const textHtml = applyTemplate(template, userId, displayName, false);
 
     try {
@@ -298,97 +449,8 @@ function setupBotHandlers(instance: Telegraf): void {
     }
   });
 
-  // 3. Unified message handler: Group monitoring + Private chat live support
+  // 5. Private chat live support forwarding & admin reply routing
   instance.on('message', async (ctx) => {
-    // --- GROUP & SUPERGROUP ENFORCEMENT ---
-    if (ctx.chat.type === 'group' || ctx.chat.type === 'supergroup') {
-      const chatId = String(ctx.chat.id);
-      const chatTitle =
-        'title' in ctx.chat && ctx.chat.title ? ctx.chat.title : `مجموعة ${chatId}`;
-      syncGroupOccasionally(ctx.telegram, {
-        id: ctx.chat.id,
-        type: ctx.chat.type,
-        title: chatTitle,
-      });
-
-      if (isServiceMessage(ctx.message as unknown as Record<string, unknown>)) {
-        return;
-      }
-
-      if (!ctx.from || ctx.from.is_bot || ctx.senderChat) {
-        return;
-      }
-
-      const userId = String(ctx.from.id);
-      const admin = await isGroupAdmin(ctx.telegram, chatId, ctx.from.id);
-      if (admin) {
-        return;
-      }
-
-      if (isSubscriber(userId)) {
-        return;
-      }
-
-      // Unverified member: mark pending, delete message immediately, warn with deep link to same bot
-      upsertPendingMember({
-        userId,
-        firstName: ctx.from.first_name || '',
-        lastName: ctx.from.last_name || '',
-        username: ctx.from.username || '',
-        groupId: chatId,
-        groupTitle: chatTitle,
-      });
-
-      await ctx.deleteMessage().catch(() => {});
-
-      const displayName = formatUserName(ctx.from);
-      const forceTemplate = getSetting('force_subscribe_message');
-      const textHtml = applyTemplate(forceTemplate, userId, displayName, true);
-      const textPlain = applyTemplate(forceTemplate, userId, displayName, false);
-
-      let botUsername = runtimeStatus.username || ctx.botInfo?.username || '';
-      if (!botUsername) {
-        try {
-          const me = await ctx.telegram.getMe();
-          botUsername = me.username || '';
-          runtimeStatus.username = botUsername;
-        } catch {
-          // Ignore
-        }
-      }
-
-      const keyboard = botUsername
-        ? Markup.inlineKeyboard([
-            [
-              Markup.button.url(
-                'تفعيل الحساب عبر خاص البوت',
-                `https://t.me/${botUsername}?start=verify`,
-              ),
-            ],
-          ])
-        : undefined;
-
-      try {
-        const warningMsg = (await safeSendHtml((useHtml) =>
-          ctx.reply(useHtml ? textHtml : textPlain, {
-            parse_mode: useHtml ? 'HTML' : undefined,
-            ...(keyboard ? keyboard : {}),
-          }),
-        )) as { message_id?: number };
-
-        if (warningMsg?.message_id) {
-          const msgId = warningMsg.message_id;
-          setTimeout(() => {
-            ctx.telegram.deleteMessage(ctx.chat.id, msgId).catch(() => {});
-          }, 15_000);
-        }
-      } catch (err) {
-        console.error('[Bot Warning Error]', err);
-      }
-      return;
-    }
-
-    // --- PRIVATE CHAT LIVE SUPPORT & ADMIN REPLY ---
     if (ctx.chat.type !== 'private' || !ctx.from || ctx.from.is_bot) return;
 
     const msg = ctx.message as unknown as Record<string, unknown>;
@@ -560,16 +622,21 @@ export async function startOrRestartBot(): Promise<SingleBotRuntime> {
     runtimeStatus.lastError = '';
     bot = instance;
 
-    instance.launch({ dropPendingUpdates: false }).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.includes('Bot stopped') || message.includes('restart')) {
-        return;
-      }
-      console.error('[Bot Polling Error]', message);
-      runtimeStatus.status = 'error';
-      runtimeStatus.lastError = message;
-      runtimeStatus.startedAt = null;
-    });
+    instance
+      .launch({
+        dropPendingUpdates: false,
+        allowedUpdates: ['message', 'edited_message', 'my_chat_member', 'chat_member'],
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message.includes('Bot stopped') || message.includes('restart')) {
+          return;
+        }
+        console.error('[Bot Polling Error]', message);
+        runtimeStatus.status = 'error';
+        runtimeStatus.lastError = message;
+        runtimeStatus.startedAt = null;
+      });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[Bot Init Error]', message);

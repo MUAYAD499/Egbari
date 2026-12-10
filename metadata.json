@@ -1,0 +1,6 @@
+{
+  "name": "نظام إدارة بوتي تليجرام",
+  "description": "لوحة إدارة عربية متكاملة لتشغيل بوتي تليجرام متصلين بقاعدة بيانات واحدة للمراقبة والترحيب والتعميم والتواصل المباشر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

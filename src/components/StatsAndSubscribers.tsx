@@ -11,7 +11,6 @@ import {
 import type {
   BotRunStatus,
   OverviewResponse,
-  SingleBotRuntime,
 } from '../types';
 
 interface StatsAndSubscribersProps {
@@ -80,59 +79,6 @@ function getStatusDisplay(status: BotRunStatus): {
   }
 }
 
-const BotStatusSummary: React.FC<{
-  title: string;
-  role: string;
-  bot: SingleBotRuntime;
-  onConfigure: () => void;
-}> = ({ title, role, bot, onConfigure }) => {
-  const { label, textClass, Icon } = getStatusDisplay(bot.status);
-
-  return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-          <p className="text-xs text-slate-500 mt-0.5">{role}</p>
-        </div>
-        <div
-          className={`flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${textClass}`}
-        >
-          <Icon className="w-4 h-4 shrink-0" />
-          <span>{label}</span>
-        </div>
-      </div>
-
-      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
-        <div className="text-slate-600 truncate">
-          {bot.username ? (
-            <span className="font-mono text-slate-900" dir="ltr">
-              @{bot.username}
-            </span>
-          ) : (
-            <span className="text-slate-400">لم يتم ربط التوكن بعد</span>
-          )}
-        </div>
-        {bot.status !== 'running' && (
-          <button
-            type="button"
-            onClick={onConfigure}
-            className="text-sky-700 hover:text-sky-800 font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:underline"
-          >
-            ضبط الربط
-          </button>
-        )}
-      </div>
-
-      {bot.lastError && (
-        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 break-words">
-          {bot.lastError}
-        </p>
-      )}
-    </div>
-  );
-};
-
 export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
   overview,
   onVerifyPending,
@@ -143,6 +89,9 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
   const [search, setSearch] = useState('');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
+  const botStatusDisplay = getStatusDisplay(overview.bot.status);
+  const StatusIcon = botStatusDisplay.Icon;
+
   const combinedRows = useMemo<CombinedMemberRow[]>(() => {
     const verified: CombinedMemberRow[] = overview.subscribers.map((s) => ({
       userId: s.user_id,
@@ -152,7 +101,7 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
       username: s.username,
       status: 'verified',
       dateIso: s.subscribed_at,
-      contextText: 'مشترك مؤكد عبر البوت الثاني',
+      contextText: 'مشترك مؤكد عبر خاص البوت',
     }));
 
     const pending: CombinedMemberRow[] = overview.pendingMembers.map((p) => ({
@@ -165,7 +114,7 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
       dateIso: p.last_seen_at,
       contextText: p.group_title
         ? `معلق · ${p.group_title}`
-        : 'بانتظار التفعيل عبر البوت الثاني',
+        : 'بانتظار التفعيل عبر خاص البوت',
     }));
 
     const all = [...verified, ...pending].sort(
@@ -211,7 +160,7 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
           <p className="text-3xl font-bold text-slate-900 mt-2 tabular-nums">
             {overview.stats.totalGroups}
           </p>
-          <p className="text-xs text-slate-500 mt-1">مسجلة لدى البوت الأول</p>
+          <p className="text-xs text-slate-500 mt-1">مجموعات مضاف إليها البوت</p>
         </div>
 
         <div className="p-5">
@@ -219,7 +168,7 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
           <p className="text-3xl font-bold text-emerald-700 mt-2 tabular-nums">
             {overview.stats.totalSubscribers}
           </p>
-          <p className="text-xs text-slate-500 mt-1">مفعلون عبر البوت الثاني</p>
+          <p className="text-xs text-slate-500 mt-1">مفعلون عبر خاص البوت</p>
         </div>
 
         <div className="p-5">
@@ -241,20 +190,54 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
         </div>
       </div>
 
-      {/* Live Bot Connection Overview */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <BotStatusSummary
-          title="البوت الأول (مراقبة المجموعات والتعميم)"
-          role="يرسل الترحيب داخل المجموعة ويراقب الرسائل وينشر التعميم"
-          bot={overview.bots.bot1}
-          onConfigure={onGoToSettings}
-        />
-        <BotStatusSummary
-          title="البوت الثاني (التحقق والتواصل المباشر)"
-          role="يوثق المشتركين عبر /start ويحول الرسائل لحساب الأدمن"
-          bot={overview.bots.bot2}
-          onConfigure={onGoToSettings}
-        />
+      {/* Unified Bot Runtime Status */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              حالة البوت الموحد (المجموعات · التحقق · التواصل · التعميم)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              يتولى البوت الترحيب داخل المجموعات، وحذف رسائل غير المفعلين، وتوثيقهم في الخاص، وتوجيه رسائلهم لحسابك، ونشر التعميمات
+            </p>
+          </div>
+          <div
+            className={`flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${botStatusDisplay.textClass}`}
+          >
+            <StatusIcon className="w-4 h-4 shrink-0" />
+            <span>{botStatusDisplay.label}</span>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
+          <div className="text-slate-600 truncate">
+            {overview.bot.username ? (
+              <>
+                <span className="text-slate-500 ml-1.5">المعرف النشط:</span>
+                <span className="font-mono text-slate-900 font-medium" dir="ltr">
+                  @{overview.bot.username}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-400">لم يتم ربط توكن البوت بعد</span>
+            )}
+          </div>
+          {overview.bot.status !== 'running' && (
+            <button
+              type="button"
+              onClick={onGoToSettings}
+              className="text-sky-700 hover:text-sky-800 font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:underline"
+            >
+              ضبط توكن البوت
+            </button>
+          )}
+        </div>
+
+        {overview.bot.lastError && (
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 break-words">
+            {overview.bot.lastError}
+          </p>
+        )}
       </div>
 
       {/* Subscribers & Pending Table */}
@@ -265,12 +248,11 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
               سجل المشتركين والأعضاء المعلقين
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              متابعة فورية لحالة تفعيل الأعضاء في قاعدة البيانات المشتركة
+              متابعة فورية لحالة تفعيل الأعضاء في قاعدة البيانات
             </p>
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            {/* Search Input */}
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -282,7 +264,6 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
               />
             </div>
 
-            {/* Interactive Segmented Filter */}
             <div
               role="group"
               aria-label="تصفية الأعضاء"
@@ -333,7 +314,7 @@ export const StatsAndSubscribers: React.FC<StatsAndSubscribersProps> = ({
                 : 'لا يوجد مشتركون أو أعضاء معلقون مسجلون بعد.'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              بمجرد تشغيل البوتين ودخول الأعضاء للمجموعة أو الضغط على /start ستظهر بياناتهم هنا تلقائياً.
+              بمجرد تشغيل البوت ودخول الأعضاء للمجموعة أو الضغط على /start في الخاص ستظهر بياناتهم هنا تلقائياً.
             </p>
           </div>
         ) : (

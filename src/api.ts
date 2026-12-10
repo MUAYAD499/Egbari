@@ -1,11 +1,11 @@
 import type {
   AuthStatusResponse,
-  BotsRuntimeStatus,
   BroadcastRecord,
   BroadcastResultDetail,
   GroupRecord,
   OverviewResponse,
   PendingMemberRecord,
+  SingleBotRuntime,
   SubscriberRecord,
 } from './types';
 
@@ -75,10 +75,8 @@ export const api = {
   saveConnectionSettings: (
     token: string,
     payload: {
-      bot1Token?: string;
-      bot2Token?: string;
-      clearBot1Token?: boolean;
-      clearBot2Token?: boolean;
+      botToken?: string;
+      clearBotToken?: boolean;
       apiId?: string;
       apiHash?: string;
       clearApiHash?: boolean;
@@ -86,7 +84,7 @@ export const api = {
       autoStart?: boolean;
     },
   ) =>
-    request<{ ok: boolean; bots: BotsRuntimeStatus }>(
+    request<{ ok: boolean; bot: SingleBotRuntime }>(
       '/api/settings/connection',
       {
         method: 'PUT',
@@ -100,7 +98,7 @@ export const api = {
     payload: {
       welcomeMessage: string;
       forceSubscribeMessage: string;
-      bot2WelcomeMessage: string;
+      privateWelcomeMessage: string;
     },
   ) =>
     request<{ ok: boolean }>(
@@ -112,15 +110,15 @@ export const api = {
       token,
     ),
 
-  restartBots: (token: string) =>
-    request<{ ok: boolean; bots: BotsRuntimeStatus }>(
+  restartBot: (token: string) =>
+    request<{ ok: boolean; bot: SingleBotRuntime }>(
       '/api/bots/restart',
       { method: 'POST' },
       token,
     ),
 
-  stopBots: (token: string) =>
-    request<{ ok: boolean; bots: BotsRuntimeStatus }>(
+  stopBot: (token: string) =>
+    request<{ ok: boolean; bot: SingleBotRuntime }>(
       '/api/bots/stop',
       { method: 'POST' },
       token,

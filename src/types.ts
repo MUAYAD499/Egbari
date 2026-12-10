@@ -8,11 +8,6 @@ export interface SingleBotRuntime {
   startedAt: string | null;
 }
 
-export interface BotsRuntimeStatus {
-  bot1: SingleBotRuntime;
-  bot2: SingleBotRuntime;
-}
-
 export interface GroupRecord {
   chat_id: string;
   title: string;
@@ -54,17 +49,15 @@ export interface BroadcastRecord {
 }
 
 export interface DashboardSettings {
-  hasBot1Token: boolean;
-  hasBot2Token: boolean;
-  bot1TokenMasked: string;
-  bot2TokenMasked: string;
+  hasBotToken: boolean;
+  botTokenMasked: string;
   apiId: string;
   hasApiHash: boolean;
   apiHashMasked: string;
   adminId: string;
   welcomeMessage: string;
   forceSubscribeMessage: string;
-  bot2WelcomeMessage: string;
+  privateWelcomeMessage: string;
 }
 
 export interface OverviewResponse {
@@ -74,7 +67,7 @@ export interface OverviewResponse {
     totalPending: number;
     totalBroadcasts: number;
   };
-  bots: BotsRuntimeStatus;
+  bot: SingleBotRuntime;
   uptimeSeconds: number;
   uptimeFormatted: string;
   groups: GroupRecord[];

@@ -118,7 +118,7 @@ export default function App() {
     try {
       await api.saveConnectionSettings(token, payload);
       await loadOverview(token, true);
-      showFeedback('success', 'تم حفظ الإعدادات وتحديث حالة البوتين بنجاح.');
+      showFeedback('success', 'تم حفظ الإعدادات وتحديث حالة البوت بنجاح.');
     } catch (err) {
       showFeedback(
         'error',
@@ -127,30 +127,30 @@ export default function App() {
     }
   };
 
-  const handleRestartBots = async () => {
+  const handleRestartBot = async () => {
     if (!token) return;
     try {
-      await api.restartBots(token);
+      await api.restartBot(token);
       await loadOverview(token, true);
-      showFeedback('success', 'تم تشغيل / إعادة تشغيل البوتين.');
+      showFeedback('success', 'تم تشغيل / إعادة تشغيل البوت.');
     } catch (err) {
       showFeedback(
         'error',
-        err instanceof Error ? err.message : 'تعذر تشغيل البوتين.',
+        err instanceof Error ? err.message : 'تعذر تشغيل البوت.',
       );
     }
   };
 
-  const handleStopBots = async () => {
+  const handleStopBot = async () => {
     if (!token) return;
     try {
-      await api.stopBots(token);
+      await api.stopBot(token);
       await loadOverview(token, true);
-      showFeedback('success', 'تم إيقاف البوتين.');
+      showFeedback('success', 'تم إيقاف البوت.');
     } catch (err) {
       showFeedback(
         'error',
-        err instanceof Error ? err.message : 'تعذر إيقاف البوتين.',
+        err instanceof Error ? err.message : 'تعذر إيقاف البوت.',
       );
     }
   };
@@ -272,7 +272,7 @@ export default function App() {
       <aside className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-l border-slate-200 flex flex-col shrink-0">
         <div className="px-5 py-5 border-b border-slate-200 flex items-center justify-between">
           <h1 className="text-base font-bold text-slate-900 whitespace-nowrap">
-            إدارة بوتي تليجرام
+            إدارة بوت تليجرام
           </h1>
           <button
             type="button"
@@ -388,11 +388,11 @@ export default function App() {
               {activeTab === 'connection' && (
                 <ConnectionSettings
                   settings={overview.settings}
-                  bots={overview.bots}
+                  bot={overview.bot}
                   envManagedPassword={authStatus.envManaged}
                   onSaveConnection={handleSaveConnection}
-                  onRestartBots={handleRestartBots}
-                  onStopBots={handleStopBots}
+                  onRestartBot={handleRestartBot}
+                  onStopBot={handleStopBot}
                   onChangePassword={handleChangePassword}
                 />
               )}
@@ -408,7 +408,7 @@ export default function App() {
                 <BroadcastPanel
                   groups={overview.groups}
                   broadcasts={overview.broadcasts}
-                  bot1={overview.bots.bot1}
+                  bot={overview.bot}
                   onSendBroadcast={handleSendBroadcast}
                   onDeleteGroup={handleDeleteGroup}
                 />

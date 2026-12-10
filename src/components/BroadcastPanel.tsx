@@ -10,7 +10,7 @@ import type {
 interface BroadcastPanelProps {
   groups: GroupRecord[];
   broadcasts: BroadcastRecord[];
-  bot1: SingleBotRuntime;
+  bot: SingleBotRuntime;
   onSendBroadcast: (payload: {
     message: string;
     imageUrl?: string;
@@ -39,7 +39,7 @@ function formatDate(iso: string): string {
 export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
   groups,
   broadcasts,
-  bot1,
+  bot,
   onSendBroadcast,
   onDeleteGroup,
 }) => {
@@ -92,7 +92,7 @@ export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
               إرسال تعميم إلى جميع المجموعات
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              يقوم البوت الأول بنشر رسالتك في كافة المجموعات النشطة المسجلة (
+              يقوم البوت بنشر رسالتك في كافة المجموعات النشطة المسجلة (
               <span className="tabular-nums font-medium text-slate-700">
                 {activeGroups.length}
               </span>{' '}
@@ -139,9 +139,9 @@ export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
               />
             </div>
 
-            {bot1.status !== 'running' && (
+            {bot.status !== 'running' && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2.5">
-                تنبيه: البوت الأول غير متصل حالياً. تأكد من إدخال التوكن وتشغيل البوت قبل إرسال التعميم.
+                تنبيه: البوت غير متصل حالياً. تأكد من إدخال التوكن وتشغيل البوت قبل إرسال التعميم.
               </p>
             )}
 
@@ -154,7 +154,7 @@ export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
                 disabled={
                   sending ||
                   !message.trim() ||
-                  bot1.status !== 'running' ||
+                  bot.status !== 'running' ||
                   activeGroups.length === 0
                 }
                 className="h-11 px-5 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-sm font-medium rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap"
@@ -209,7 +209,7 @@ export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
                 المجموعات المسجلة
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                تُسجل تلقائياً بمجرد إضافة البوت الأول إليها
+                تُسجل تلقائياً بمجرد إضافة البوت إليها
               </p>
             </div>
             <span className="text-sm font-bold text-slate-900 tabular-nums">
@@ -223,7 +223,7 @@ export const BroadcastPanel: React.FC<BroadcastPanelProps> = ({
                 لا توجد مجموعات مسجلة بعد
               </p>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                أضف البوت الأول كمشرف في أي مجموعة أو مجموعة خارقة (Supergroup) ليظهر اسمها هنا تلقائياً.
+                أضف البوت كمشرف في أي مجموعة أو مجموعة خارقة (Supergroup) ليظهر اسمها هنا تلقائياً.
               </p>
             </div>
           ) : (

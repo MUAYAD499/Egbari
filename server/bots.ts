@@ -4,9 +4,9 @@ import {
   deactivateGroup,
   getActiveGroups,
   getSetting,
+  getSupportUserByAdminMsgId,
   isSubscriber,
   saveSupportMessage,
-  getSupportUserByAdminMsgId,
   upsertGroup,
   upsertPendingMember,
   upsertSubscriber,
@@ -22,33 +22,21 @@ export interface SingleBotRuntime {
   startedAt: string | null;
 }
 
-export interface BotsRuntimeStatus {
-  bot1: SingleBotRuntime;
-  bot2: SingleBotRuntime;
-}
+let bot: Telegraf | null = null;
 
-let bot1: Telegraf | null = null;
-let bot2: Telegraf | null = null;
-
-const runtimeStatus: BotsRuntimeStatus = {
-  bot1: {
-    status: 'stopped',
-    username: '',
-    firstName: '',
-    lastError: '',
-    startedAt: null,
-  },
-  bot2: {
-    status: 'stopped',
-    username: '',
-    firstName: '',
-    lastError: '',
-    startedAt: null,
-  },
+const runtimeStatus: SingleBotRuntime = {
+  status: 'stopped',
+  username: '',
+  firstName: '',
+  lastError: '',
+  startedAt: null,
 };
 
 // Short-lived caches to minimize repeated Telegram API / DB writes on high-traffic groups
-const adminCheckCache = new Map<string, { isAdmin: boolean; expiresAt: number }>();
+const adminCheckCache = new Map<
+  string,
+  { isAdmin: boolean; expiresAt: number }
+>();
 const groupSyncCache = new Map<string, number>();
 
 function escapeHtml(value: string): string {
@@ -96,7 +84,7 @@ async function safeSendHtml(
     return await sendFn(true);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('parse entities') || msg.includes('can\'t parse')) {
+    if (msg.includes('parse entities') || msg.includes("can't parse")) {
       return await sendFn(false);
     }
     throw err;
@@ -186,9 +174,9 @@ function isServiceMessage(msg: Record<string, unknown>): boolean {
   return serviceKeys.some((key) => key in msg);
 }
 
-function setupBot1Handlers(instance: Telegraf): void {
+function setupBotHandlers(instance: Telegraf): void {
   instance.catch((err) => {
-    console.error('[Bot 1 Error]', err);
+    console.error('[Bot Error]', err);
   });
 
   // Track group additions/removals
@@ -225,7 +213,7 @@ function setupBot1Handlers(instance: Telegraf): void {
     }
   });
 
-  // Function 1: Welcome inside group ONLY on join (auto-delete after 30s)
+  // 1. Welcome inside group ONLY on join (auto-delete after 30s)
   instance.on('new_chat_members', async (ctx) => {
     if (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup') return;
 
@@ -274,107 +262,12 @@ function setupBot1Handlers(instance: Telegraf): void {
           }, 30_000);
         }
       } catch (err) {
-        console.error('[Bot 1 Welcome Error]', err);
+        console.error('[Bot Welcome Error]', err);
       }
     }
   });
 
-  // Function 2: Instant message check & enforcement in groups
-  instance.on('message', async (ctx) => {
-    if (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup') return;
-
-    const chatId = String(ctx.chat.id);
-    const chatTitle =
-      'title' in ctx.chat && ctx.chat.title ? ctx.chat.title : `مجموعة ${chatId}`;
-    syncGroupOccasionally(ctx.telegram, {
-      id: ctx.chat.id,
-      type: ctx.chat.type,
-      title: chatTitle,
-    });
-
-    if (isServiceMessage(ctx.message as unknown as Record<string, unknown>)) {
-      return;
-    }
-
-    if (!ctx.from || ctx.from.is_bot || ctx.senderChat) {
-      return;
-    }
-
-    const userId = String(ctx.from.id);
-    const admin = await isGroupAdmin(ctx.telegram, chatId, ctx.from.id);
-    if (admin) {
-      return;
-    }
-
-    if (isSubscriber(userId)) {
-      return;
-    }
-
-    // Not subscribed: record as pending, delete message immediately, warn for 15s
-    upsertPendingMember({
-      userId,
-      firstName: ctx.from.first_name || '',
-      lastName: ctx.from.last_name || '',
-      username: ctx.from.username || '',
-      groupId: chatId,
-      groupTitle: chatTitle,
-    });
-
-    await ctx.deleteMessage().catch(() => {});
-
-    const displayName = formatUserName(ctx.from);
-    const forceTemplate = getSetting('force_subscribe_message');
-    const textHtml = applyTemplate(forceTemplate, userId, displayName, true);
-    const textPlain = applyTemplate(forceTemplate, userId, displayName, false);
-
-    let bot2Username = runtimeStatus.bot2.username;
-    if (!bot2Username && bot2) {
-      try {
-        const me2 = await bot2.telegram.getMe();
-        bot2Username = me2.username || '';
-        runtimeStatus.bot2.username = bot2Username;
-      } catch {
-        // Ignore if bot2 not available
-      }
-    }
-
-    const keyboard = bot2Username
-      ? Markup.inlineKeyboard([
-          [
-            Markup.button.url(
-              'التفعيل عبر البوت الثاني',
-              `https://t.me/${bot2Username}?start=verify`,
-            ),
-          ],
-        ])
-      : undefined;
-
-    try {
-      const warningMsg = (await safeSendHtml((useHtml) =>
-        ctx.reply(useHtml ? textHtml : textPlain, {
-          parse_mode: useHtml ? 'HTML' : undefined,
-          ...(keyboard ? keyboard : {}),
-        }),
-      )) as { message_id?: number };
-
-      if (warningMsg?.message_id) {
-        const msgId = warningMsg.message_id;
-        setTimeout(() => {
-          ctx.telegram.deleteMessage(ctx.chat.id, msgId).catch(() => {});
-        }, 15_000);
-      }
-    } catch (err) {
-      console.error('[Bot 1 Warning Error]', err);
-    }
-  });
-}
-
-function setupBot2Handlers(instance: Telegraf): void {
-  instance.catch((err) => {
-    console.error('[Bot 2 Error]', err);
-  });
-
-  // Auto-verification on /start
+  // 2. Private chat /start auto-verification
   instance.start(async (ctx) => {
     if (ctx.chat?.type !== 'private' || !ctx.from) return;
 
@@ -388,23 +281,115 @@ function setupBot2Handlers(instance: Telegraf): void {
       username: ctx.from.username || '',
     });
 
-    const template = getSetting('bot2_welcome_message');
+    const template = getSetting('private_welcome_message');
     const textHtml = applyTemplate(template, userId, displayName, false);
 
     try {
       await safeSendHtml((useHtml) =>
-        ctx.reply(useHtml ? textHtml : template.replace(/\{name\}/g, displayName), {
-          parse_mode: useHtml ? 'HTML' : undefined,
-        }),
+        ctx.reply(
+          useHtml ? textHtml : template.replace(/\{name\}/g, displayName),
+          {
+            parse_mode: useHtml ? 'HTML' : undefined,
+          },
+        ),
       );
     } catch (err) {
-      console.error('[Bot 2 Start Error]', err);
+      console.error('[Bot Start Error]', err);
     }
   });
 
-  // Live Chat / Support Forwarding & Reply Routing
+  // 3. Unified message handler: Group monitoring + Private chat live support
   instance.on('message', async (ctx) => {
-    if (ctx.chat?.type !== 'private' || !ctx.from || ctx.from.is_bot) return;
+    // --- GROUP & SUPERGROUP ENFORCEMENT ---
+    if (ctx.chat.type === 'group' || ctx.chat.type === 'supergroup') {
+      const chatId = String(ctx.chat.id);
+      const chatTitle =
+        'title' in ctx.chat && ctx.chat.title ? ctx.chat.title : `مجموعة ${chatId}`;
+      syncGroupOccasionally(ctx.telegram, {
+        id: ctx.chat.id,
+        type: ctx.chat.type,
+        title: chatTitle,
+      });
+
+      if (isServiceMessage(ctx.message as unknown as Record<string, unknown>)) {
+        return;
+      }
+
+      if (!ctx.from || ctx.from.is_bot || ctx.senderChat) {
+        return;
+      }
+
+      const userId = String(ctx.from.id);
+      const admin = await isGroupAdmin(ctx.telegram, chatId, ctx.from.id);
+      if (admin) {
+        return;
+      }
+
+      if (isSubscriber(userId)) {
+        return;
+      }
+
+      // Unverified member: mark pending, delete message immediately, warn with deep link to same bot
+      upsertPendingMember({
+        userId,
+        firstName: ctx.from.first_name || '',
+        lastName: ctx.from.last_name || '',
+        username: ctx.from.username || '',
+        groupId: chatId,
+        groupTitle: chatTitle,
+      });
+
+      await ctx.deleteMessage().catch(() => {});
+
+      const displayName = formatUserName(ctx.from);
+      const forceTemplate = getSetting('force_subscribe_message');
+      const textHtml = applyTemplate(forceTemplate, userId, displayName, true);
+      const textPlain = applyTemplate(forceTemplate, userId, displayName, false);
+
+      let botUsername = runtimeStatus.username || ctx.botInfo?.username || '';
+      if (!botUsername) {
+        try {
+          const me = await ctx.telegram.getMe();
+          botUsername = me.username || '';
+          runtimeStatus.username = botUsername;
+        } catch {
+          // Ignore
+        }
+      }
+
+      const keyboard = botUsername
+        ? Markup.inlineKeyboard([
+            [
+              Markup.button.url(
+                'تفعيل الحساب عبر خاص البوت',
+                `https://t.me/${botUsername}?start=verify`,
+              ),
+            ],
+          ])
+        : undefined;
+
+      try {
+        const warningMsg = (await safeSendHtml((useHtml) =>
+          ctx.reply(useHtml ? textHtml : textPlain, {
+            parse_mode: useHtml ? 'HTML' : undefined,
+            ...(keyboard ? keyboard : {}),
+          }),
+        )) as { message_id?: number };
+
+        if (warningMsg?.message_id) {
+          const msgId = warningMsg.message_id;
+          setTimeout(() => {
+            ctx.telegram.deleteMessage(ctx.chat.id, msgId).catch(() => {});
+          }, 15_000);
+        }
+      } catch (err) {
+        console.error('[Bot Warning Error]', err);
+      }
+      return;
+    }
+
+    // --- PRIVATE CHAT LIVE SUPPORT & ADMIN REPLY ---
+    if (ctx.chat.type !== 'private' || !ctx.from || ctx.from.is_bot) return;
 
     const msg = ctx.message as unknown as Record<string, unknown>;
     if (typeof msg.text === 'string' && msg.text.trim().startsWith('/start')) {
@@ -416,9 +401,10 @@ function setupBot2Handlers(instance: Telegraf): void {
 
     // Case A: Admin replying to a forwarded message in private chat
     if (adminId && senderId === adminId) {
-      const replyTo = 'reply_to_message' in ctx.message
-        ? ctx.message.reply_to_message
-        : undefined;
+      const replyTo =
+        'reply_to_message' in ctx.message
+          ? ctx.message.reply_to_message
+          : undefined;
 
       if (!replyTo) {
         await ctx.reply(
@@ -467,7 +453,7 @@ function setupBot2Handlers(instance: Telegraf): void {
       return;
     }
 
-    // Case B: Subscriber sending message to Bot 2 -> forward/copy to ADMIN_ID
+    // Case B: Member sending message in private chat -> verify & forward to ADMIN_ID
     upsertSubscriber({
       userId: senderId,
       firstName: ctx.from.first_name || '',
@@ -518,119 +504,88 @@ function setupBot2Handlers(instance: Telegraf): void {
 
       await ctx.reply('تم استلام رسالتك وإرسالها للإدارة، سيتم الرد عليك هنا.');
     } catch (err) {
-      console.error('[Bot 2 Forward Error]', err);
-      await ctx.reply('حدث خطأ أثناء توجيه رسالتك للإدارة، يرجى المحاولة لاحقاً.');
+      console.error('[Bot Forward Error]', err);
+      await ctx.reply(
+        'حدث خطأ أثناء توجيه رسالتك للإدارة، يرجى المحاولة لاحقاً.',
+      );
     }
   });
 }
 
-async function stopSingleBot(
-  instance: Telegraf | null,
-  state: SingleBotRuntime,
-): Promise<void> {
-  if (instance) {
+export async function stopBot(): Promise<SingleBotRuntime> {
+  const wasRunning = Boolean(bot);
+  if (bot) {
     try {
-      instance.stop('restart');
+      bot.stop('restart');
     } catch {
       // Ignore if polling hadn't started
     }
   }
-  state.status = 'stopped';
-  state.startedAt = null;
-}
-
-export async function stopBots(): Promise<BotsRuntimeStatus> {
-  const wasRunning = Boolean(bot1 || bot2);
-  await Promise.all([
-    stopSingleBot(bot1, runtimeStatus.bot1),
-    stopSingleBot(bot2, runtimeStatus.bot2),
-  ]);
-  bot1 = null;
-  bot2 = null;
+  bot = null;
+  runtimeStatus.status = 'stopped';
+  runtimeStatus.startedAt = null;
   adminCheckCache.clear();
   if (wasRunning) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  return getBotsStatus();
+  return getBotStatus();
 }
 
-async function launchSingleBot(
-  token: string,
-  state: SingleBotRuntime,
-  setupFn: (instance: Telegraf) => void,
-  label: string,
-): Promise<Telegraf | null> {
-  const trimmed = token.trim();
-  if (!trimmed) {
-    state.status = 'stopped';
-    state.username = '';
-    state.firstName = '';
-    state.lastError = '';
-    state.startedAt = null;
-    return null;
+export async function startOrRestartBot(): Promise<SingleBotRuntime> {
+  await stopBot();
+
+  const token = getSetting('bot_token').trim();
+  if (!token) {
+    runtimeStatus.status = 'stopped';
+    runtimeStatus.username = '';
+    runtimeStatus.firstName = '';
+    runtimeStatus.lastError = '';
+    runtimeStatus.startedAt = null;
+    return getBotStatus();
   }
 
-  state.status = 'starting';
-  state.lastError = '';
+  runtimeStatus.status = 'starting';
+  runtimeStatus.lastError = '';
 
-  const instance = new Telegraf(trimmed);
-  setupFn(instance);
+  const instance = new Telegraf(token);
+  setupBotHandlers(instance);
 
   try {
     const me = await instance.telegram.getMe();
     instance.botInfo = me;
-    state.username = me.username || '';
-    state.firstName = me.first_name || '';
-    state.status = 'running';
-    state.startedAt = new Date().toISOString();
-    state.lastError = '';
+    runtimeStatus.username = me.username || '';
+    runtimeStatus.firstName = me.first_name || '';
+    runtimeStatus.status = 'running';
+    runtimeStatus.startedAt = new Date().toISOString();
+    runtimeStatus.lastError = '';
+    bot = instance;
 
     instance.launch({ dropPendingUpdates: false }).catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
-      // Ignore intentional stop error
       if (message.includes('Bot stopped') || message.includes('restart')) {
         return;
       }
-      console.error(`[${label} Polling Error]`, message);
-      state.status = 'error';
-      state.lastError = message;
-      state.startedAt = null;
+      console.error('[Bot Polling Error]', message);
+      runtimeStatus.status = 'error';
+      runtimeStatus.lastError = message;
+      runtimeStatus.startedAt = null;
     });
-
-    return instance;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(`[${label} Init Error]`, message);
-    state.status = 'error';
-    state.username = '';
-    state.firstName = '';
-    state.lastError = message;
-    state.startedAt = null;
-    return null;
+    console.error('[Bot Init Error]', message);
+    runtimeStatus.status = 'error';
+    runtimeStatus.username = '';
+    runtimeStatus.firstName = '';
+    runtimeStatus.lastError = message;
+    runtimeStatus.startedAt = null;
+    bot = null;
   }
+
+  return getBotStatus();
 }
 
-export async function startOrRestartBots(): Promise<BotsRuntimeStatus> {
-  await stopBots();
-
-  const token1 = getSetting('bot1_token');
-  const token2 = getSetting('bot2_token');
-
-  const [b1, b2] = await Promise.all([
-    launchSingleBot(token1, runtimeStatus.bot1, setupBot1Handlers, 'Bot 1'),
-    launchSingleBot(token2, runtimeStatus.bot2, setupBot2Handlers, 'Bot 2'),
-  ]);
-
-  bot1 = b1;
-  bot2 = b2;
-  return getBotsStatus();
-}
-
-export function getBotsStatus(): BotsRuntimeStatus {
-  return {
-    bot1: { ...runtimeStatus.bot1 },
-    bot2: { ...runtimeStatus.bot2 },
-  };
+export function getBotStatus(): SingleBotRuntime {
+  return { ...runtimeStatus };
 }
 
 export interface BroadcastDetail {
@@ -649,8 +604,8 @@ export async function broadcastToGroups(
   failedCount: number;
   details: BroadcastDetail[];
 }> {
-  if (!bot1 || runtimeStatus.bot1.status !== 'running') {
-    throw new Error('البوت الأول غير متصل حالياً. يرجى تشغيله أولاً.');
+  if (!bot || runtimeStatus.status !== 'running') {
+    throw new Error('البوت غير متصل حالياً. يرجى تشغيله أولاً.');
   }
 
   const groups = getActiveGroups();
@@ -663,14 +618,14 @@ export async function broadcastToGroups(
     try {
       if (cleanImage) {
         await safeSendHtml((useHtml) =>
-          bot1!.telegram.sendPhoto(group.chat_id, cleanImage, {
+          bot!.telegram.sendPhoto(group.chat_id, cleanImage, {
             caption: message,
             parse_mode: useHtml ? 'HTML' : undefined,
           }),
         );
       } else {
         await safeSendHtml((useHtml) =>
-          bot1!.telegram.sendMessage(group.chat_id, message, {
+          bot!.telegram.sendMessage(group.chat_id, message, {
             parse_mode: useHtml ? 'HTML' : undefined,
           }),
         );

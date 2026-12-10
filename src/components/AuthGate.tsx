@@ -68,7 +68,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              {isSetup ? 'إعداد كلمة مرور الإدارة' : 'لوحة إدارة بوتي تليجرام'}
+              {isSetup ? 'إعداد كلمة مرور الإدارة' : 'لوحة إدارة بوت تليجرام'}
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
               {isSetup

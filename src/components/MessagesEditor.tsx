@@ -7,7 +7,7 @@ interface MessagesEditorProps {
   onSaveMessages: (payload: {
     welcomeMessage: string;
     forceSubscribeMessage: string;
-    bot2WelcomeMessage: string;
+    privateWelcomeMessage: string;
   }) => Promise<void>;
 }
 
@@ -19,25 +19,27 @@ export const MessagesEditor: React.FC<MessagesEditorProps> = ({
   const [forceSubscribeMessage, setForceSubscribeMessage] = useState(
     settings.forceSubscribeMessage,
   );
-  const [bot2WelcomeMessage, setBot2WelcomeMessage] = useState(
-    settings.bot2WelcomeMessage,
+  const [privateWelcomeMessage, setPrivateWelcomeMessage] = useState(
+    settings.privateWelcomeMessage,
   );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setWelcomeMessage(settings.welcomeMessage);
     setForceSubscribeMessage(settings.forceSubscribeMessage);
-    setBot2WelcomeMessage(settings.bot2WelcomeMessage);
+    setPrivateWelcomeMessage(settings.privateWelcomeMessage);
   }, [
     settings.welcomeMessage,
     settings.forceSubscribeMessage,
-    settings.bot2WelcomeMessage,
+    settings.privateWelcomeMessage,
   ]);
 
   const insertVariable = (
     setter: React.Dispatch<React.SetStateAction<string>>,
   ) => {
-    setter((prev) => (prev.endsWith(' ') || prev === '' ? `${prev}{name}` : `${prev} {name}`));
+    setter((prev) =>
+      prev.endsWith(' ') || prev === '' ? `${prev}{name}` : `${prev} {name}`,
+    );
   };
 
   const handleResetDefaults = () => {
@@ -45,9 +47,9 @@ export const MessagesEditor: React.FC<MessagesEditorProps> = ({
       'أهلاً بك يا {name} في مجموعتنا! نتمنى لك وقتاً مفيداً وممتعاً معنا.',
     );
     setForceSubscribeMessage(
-      'عذراً {name}، يجب عليك تفعيل حسابك عبر البوت الثاني أولاً لتتمكن من إرسال الرسائل في المجموعة.',
+      'عذراً {name}، يجب عليك تفعيل حسابك عبر خاص البوت أولاً لتتمكن من إرسال الرسائل في المجموعة.',
     );
-    setBot2WelcomeMessage(
+    setPrivateWelcomeMessage(
       'مرحباً بك يا {name}!\nتم تفعيل حسابك بنجاح، يمكنك الآن المشاركة والكتابة في جميع المجموعات بشكل طبيعي.\nإذا كان لديك أي استفسار يمكنك إرسال رسالتك هنا وسيتواصل معك المشرف مباشرة.',
     );
   };
@@ -59,7 +61,7 @@ export const MessagesEditor: React.FC<MessagesEditorProps> = ({
       await onSaveMessages({
         welcomeMessage,
         forceSubscribeMessage,
-        bot2WelcomeMessage,
+        privateWelcomeMessage,
       });
     } finally {
       setSaving(false);
@@ -99,7 +101,7 @@ export const MessagesEditor: React.FC<MessagesEditorProps> = ({
               htmlFor="welcome-msg"
               className="text-sm font-semibold text-slate-900"
             >
-              1. رسالة الترحيب داخل المجموعة فقط (البوت الأول)
+              1. رسالة الترحيب داخل المجموعة فقط
             </label>
             <button
               type="button"
@@ -128,7 +130,7 @@ export const MessagesEditor: React.FC<MessagesEditorProps> = ({
               htmlFor="force-msg"
               className="text-sm font-semibold text-slate-900"
             >
-              2. رسالة التحذير والإجبار عند محاولة الإرسال قبل التفعيل (البوت الأول)
+              2. رسالة التحذير والإجبار عند محاولة الإرسال قبل التفعيل
             </label>
             <button
               type="button"
@@ -146,36 +148,36 @@ export const MessagesEditor: React.FC<MessagesEditorProps> = ({
             className="w-full p-3.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-sky-600/20 focus:border-sky-600"
           />
           <p className="text-xs text-slate-500">
-            تظهر مع زر انتقال مباشر للبوت الثاني بعد حذف رسالة العضو غير المفعل، وتُحذف تلقائياً بعد 15 ثانية.
+            تظهر مع زر ينقل العضو لخاص نفس البوت بعد حذف رسالته، وتُحذف رسالة التنبيه تلقائياً بعد 15 ثانية.
           </p>
         </div>
 
-        {/* 3. Bot 2 /start Welcome Message */}
+        {/* 3. Private /start Welcome Message */}
         <div className="space-y-2 pt-4 border-t border-slate-100">
           <div className="flex items-center justify-between gap-3">
             <label
-              htmlFor="bot2-msg"
+              htmlFor="private-msg"
               className="text-sm font-semibold text-slate-900"
             >
-              3. رسالة الترحيب التلقائية عند ضغط /start (البوت الثاني)
+              3. رسالة الترحيب التلقائية في الخاص عند ضغط /start
             </label>
             <button
               type="button"
-              onClick={() => insertVariable(setBot2WelcomeMessage)}
+              onClick={() => insertVariable(setPrivateWelcomeMessage)}
               className="text-xs font-medium text-sky-700 hover:text-sky-800 whitespace-nowrap"
             >
               + إدراج {'{name}'}
             </button>
           </div>
           <textarea
-            id="bot2-msg"
+            id="private-msg"
             rows={4}
-            value={bot2WelcomeMessage}
-            onChange={(e) => setBot2WelcomeMessage(e.target.value)}
+            value={privateWelcomeMessage}
+            onChange={(e) => setPrivateWelcomeMessage(e.target.value)}
             className="w-full p-3.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-sky-600/20 focus:border-sky-600"
           />
           <p className="text-xs text-slate-500">
-            تُرسل فوراً في الخاص بمجرد دخول العضو للبوت الثاني والضغط على /start وتفعيل حسابه.
+            تُرسل فوراً في الخاص بمجرد دخول العضو للبوت والضغط على /start وتفعيل حسابه.
           </p>
         </div>
 

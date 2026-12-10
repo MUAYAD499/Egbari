@@ -13,9 +13,9 @@ import {
 } from './server/auth.ts';
 import {
   broadcastToGroups,
-  getBotsStatus,
-  startOrRestartBots,
-  stopBots,
+  getBotStatus,
+  startOrRestartBot,
+  stopBot,
 } from './server/bots.ts';
 import {
   deleteGroup,
@@ -101,22 +101,16 @@ async function createServer(): Promise<void> {
   // Public Health & UptimeRobot Ping Endpoints
   const healthHandler = (_req: express.Request, res: express.Response) => {
     const uptimeSeconds = Math.floor((Date.now() - STARTED_AT) / 1000);
-    const bots = getBotsStatus();
+    const bot = getBotStatus();
     res.status(200).json({
       status: 'ok',
-      service: 'telegram-dual-bot-system',
+      service: 'telegram-bot-system',
       uptimeSeconds,
       uptimeFormatted: formatUptime(uptimeSeconds),
       timestamp: new Date().toISOString(),
-      bots: {
-        bot1: {
-          status: bots.bot1.status,
-          username: bots.bot1.username || null,
-        },
-        bot2: {
-          status: bots.bot2.status,
-          username: bots.bot2.username || null,
-        },
+      bot: {
+        status: bot.status,
+        username: bot.username || null,
       },
     });
   };
@@ -181,7 +175,7 @@ async function createServer(): Promise<void> {
     const settings = getSettings();
     res.json({
       stats: getStats(),
-      bots: getBotsStatus(),
+      bot: getBotStatus(),
       uptimeSeconds,
       uptimeFormatted: formatUptime(uptimeSeconds),
       groups: getAllGroups(),
@@ -189,36 +183,28 @@ async function createServer(): Promise<void> {
       pendingMembers: getPendingMembers(),
       broadcasts: getBroadcasts(15),
       settings: {
-        hasBot1Token: Boolean(settings.bot1_token),
-        hasBot2Token: Boolean(settings.bot2_token),
-        bot1TokenMasked: maskSecret(settings.bot1_token),
-        bot2TokenMasked: maskSecret(settings.bot2_token),
+        hasBotToken: Boolean(settings.bot_token),
+        botTokenMasked: maskSecret(settings.bot_token),
         apiId: settings.api_id,
         hasApiHash: Boolean(settings.api_hash),
         apiHashMasked: maskSecret(settings.api_hash),
         adminId: settings.admin_id,
         welcomeMessage: settings.welcome_message,
         forceSubscribeMessage: settings.force_subscribe_message,
-        bot2WelcomeMessage: settings.bot2_welcome_message,
+        privateWelcomeMessage: settings.private_welcome_message,
       },
     });
   });
 
-  // Update Connection Settings & Auto-Start/Restart Bots
+  // Update Connection Settings & Auto-Start/Restart Bot
   app.put('/api/settings/connection', requireAdmin, async (req, res) => {
     const body = req.body || {};
     const updates: Record<string, string> = {};
 
-    if (typeof body.bot1Token === 'string' && body.bot1Token.trim().length > 0) {
-      updates.bot1_token = body.bot1Token.trim();
-    } else if (body.clearBot1Token === true) {
-      updates.bot1_token = '';
-    }
-
-    if (typeof body.bot2Token === 'string' && body.bot2Token.trim().length > 0) {
-      updates.bot2_token = body.bot2Token.trim();
-    } else if (body.clearBot2Token === true) {
-      updates.bot2_token = '';
+    if (typeof body.botToken === 'string' && body.botToken.trim().length > 0) {
+      updates.bot_token = body.botToken.trim();
+    } else if (body.clearBotToken === true) {
+      updates.bot_token = '';
     }
 
     if (typeof body.apiId === 'string') {
@@ -236,16 +222,14 @@ async function createServer(): Promise<void> {
 
     const updated = updateSettings(updates);
     const shouldStart = body.autoStart !== false;
-    const bots = shouldStart ? await startOrRestartBots() : getBotsStatus();
+    const bot = shouldStart ? await startOrRestartBot() : getBotStatus();
 
     res.json({
       ok: true,
-      bots,
+      bot,
       settings: {
-        hasBot1Token: Boolean(updated.bot1_token),
-        hasBot2Token: Boolean(updated.bot2_token),
-        bot1TokenMasked: maskSecret(updated.bot1_token),
-        bot2TokenMasked: maskSecret(updated.bot2_token),
+        hasBotToken: Boolean(updated.bot_token),
+        botTokenMasked: maskSecret(updated.bot_token),
         apiId: updated.api_id,
         hasApiHash: Boolean(updated.api_hash),
         apiHashMasked: maskSecret(updated.api_hash),
@@ -265,8 +249,8 @@ async function createServer(): Promise<void> {
     if (typeof body.forceSubscribeMessage === 'string') {
       updates.force_subscribe_message = body.forceSubscribeMessage.trim();
     }
-    if (typeof body.bot2WelcomeMessage === 'string') {
-      updates.bot2_welcome_message = body.bot2WelcomeMessage.trim();
+    if (typeof body.privateWelcomeMessage === 'string') {
+      updates.private_welcome_message = body.privateWelcomeMessage.trim();
     }
 
     const updated = updateSettings(updates);
@@ -275,20 +259,20 @@ async function createServer(): Promise<void> {
       messages: {
         welcomeMessage: updated.welcome_message,
         forceSubscribeMessage: updated.force_subscribe_message,
-        bot2WelcomeMessage: updated.bot2_welcome_message,
+        privateWelcomeMessage: updated.private_welcome_message,
       },
     });
   });
 
   // Bot Controls
   app.post('/api/bots/restart', requireAdmin, async (_req, res) => {
-    const bots = await startOrRestartBots();
-    res.json({ ok: true, bots });
+    const bot = await startOrRestartBot();
+    res.json({ ok: true, bot });
   });
 
   app.post('/api/bots/stop', requireAdmin, async (_req, res) => {
-    const bots = await stopBots();
-    res.json({ ok: true, bots });
+    const bot = await stopBot();
+    res.json({ ok: true, bot });
   });
 
   // Broadcast to Groups
@@ -305,7 +289,8 @@ async function createServer(): Promise<void> {
 
     if (imageUrl && !isSafePublicHttpUrl(imageUrl)) {
       res.status(400).json({
-        error: 'رابط الصورة غير صالح. يجب أن يبدأ بـ https:// أو http:// ولا يشير لعنوان داخلي.',
+        error:
+          'رابط الصورة غير صالح. يجب أن يبدأ بـ https:// أو http:// ولا يشير لعنوان داخلي.',
       });
       return;
     }
@@ -399,15 +384,13 @@ async function createServer(): Promise<void> {
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${port}`);
-    // Auto-start bots if tokens are configured in DB / env
-    startOrRestartBots().catch((err) => {
+    startOrRestartBot().catch((err) => {
       console.error('Failed initial bot launch:', err);
     });
   });
 
-  // Graceful shutdown for Render / Docker restarts
   const shutdown = async () => {
-    await stopBots();
+    await stopBot();
     process.exit(0);
   };
   process.once('SIGINT', shutdown);

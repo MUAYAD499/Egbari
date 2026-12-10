@@ -3,14 +3,13 @@ import path from 'node:path';
 import initSqlJs, { type Database, type SqlValue } from 'sql.js';
 
 export interface AppSettings {
-  bot1_token: string;
-  bot2_token: string;
+  bot_token: string;
   api_id: string;
   api_hash: string;
   admin_id: string;
   welcome_message: string;
   force_subscribe_message: string;
-  bot2_welcome_message: string;
+  private_welcome_message: string;
   admin_password_hash: string;
 }
 
@@ -55,16 +54,15 @@ export interface BroadcastRecord {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  bot1_token: '',
-  bot2_token: '',
+  bot_token: '',
   api_id: '',
   api_hash: '',
   admin_id: '',
   welcome_message:
     'أهلاً بك يا {name} في مجموعتنا! نتمنى لك وقتاً مفيداً وممتعاً معنا.',
   force_subscribe_message:
-    'عذراً {name}، يجب عليك تفعيل حسابك عبر البوت الثاني أولاً لتتمكن من إرسال الرسائل في المجموعة.',
-  bot2_welcome_message:
+    'عذراً {name}، يجب عليك تفعيل حسابك عبر خاص البوت أولاً لتتمكن من إرسال الرسائل في المجموعة.',
+  private_welcome_message:
     'مرحباً بك يا {name}!\nتم تفعيل حسابك بنجاح، يمكنك الآن المشاركة والكتابة في جميع المجموعات بشكل طبيعي.\nإذا كان لديك أي استفسار يمكنك إرسال رسالتك هنا وسيتواصل معك المشرف مباشرة.',
   admin_password_hash: '',
 };
@@ -215,12 +213,26 @@ export async function initDatabase(): Promise<void> {
     );
   `);
 
+  // Migrate legacy dual-bot setting keys if upgrading an existing database
+  const legacyToken = queryOne<{ value: string }>(
+    'SELECT value FROM settings WHERE key = ?',
+    ['bot1_token'],
+  );
+  const legacyPrivateMsg = queryOne<{ value: string }>(
+    'SELECT value FROM settings WHERE key = ?',
+    ['bot2_welcome_message'],
+  );
+
   const envSeed: Partial<AppSettings> = {
-    bot1_token: process.env.BOT1_TOKEN?.trim() || '',
-    bot2_token: process.env.BOT2_TOKEN?.trim() || '',
+    bot_token:
+      process.env.BOT_TOKEN?.trim() ||
+      process.env.BOT1_TOKEN?.trim() ||
+      legacyToken?.value?.trim() ||
+      '',
     api_id: process.env.API_ID?.trim() || '',
     api_hash: process.env.API_HASH?.trim() || '',
     admin_id: process.env.ADMIN_ID?.trim() || '',
+    private_welcome_message: legacyPrivateMsg?.value?.trim() || '',
   };
 
   for (const [key, defaultValue] of Object.entries(DEFAULT_SETTINGS)) {
@@ -393,7 +405,6 @@ export function upsertSubscriber(input: {
     );
   }
 
-  // Remove from pending once subscribed
   execute('DELETE FROM pending_members WHERE user_id = ?', [input.userId]);
 }
 
